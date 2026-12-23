@@ -35,6 +35,11 @@ async def login(
         # 1b. Verify student credentials against PESUAuth
         try:
             profile = await auth_service.verify_pesu_credentials(body.username, body.password)
+        except auth_service.PesuAuthRateLimited:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many login attempts. Please try again shortly.",
+            )
         except Exception as exc:
             logger.error(
                 "PESUAuth call failed during login: %s: %s",

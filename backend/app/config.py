@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     mongo_uri: str = "mongodb://localhost:27017/"
     mongo_db_name: str = "slot_booking"
 
-    pesu_auth_url: str = "https://pesu-auth.onrender.com/authenticate"
+    pesu_auth_url: str = "https://pesuauth.onrender.com/authenticate"
 
     frontend_origin: str = "http://localhost:5173"
 

@@ -96,7 +96,7 @@ def _hash_token(token: str) -> str:
 
 # ---------------------------------------------------------------------------
 # PESUAuth integration  (https://github.com/pesu-dev/auth)
-# Live endpoint: https://pesu-auth.onrender.com/authenticate
+# Live endpoint: https://pesuauth.onrender.com/authenticate
 # ---------------------------------------------------------------------------
 
 # campus_code returned by PESUAuth: 1 = RR, 2 = EC
@@ -126,6 +126,22 @@ def normalize_campus(value: str | None) -> str | None:
     return code
 
 
+class PesuAuthRateLimited(httpx.RequestError):
+    """PESUAuth returned 429 (router maps this to HTTP 429)."""
+
+
+def get_pesu_auth_endpoint() -> str:
+    """
+    Return the full PESUAuth authenticate URL. PESU_AUTH_URL may be the bare
+    base URL or already include /authenticate; either way the result ends in
+    exactly one /authenticate.
+    """
+    base = (settings.pesu_auth_url or "").strip().rstrip("/")
+    if base.endswith("/authenticate"):
+        return base
+    return f"{base}/authenticate"
+
+
 async def verify_pesu_credentials(username: str, password: str) -> dict | None:
     """
     Call the live PESUAuth API to validate PESU Academy credentials.
@@ -138,13 +154,17 @@ async def verify_pesu_credentials(username: str, password: str) -> dict | None:
         # Render free-tier can cold-start — use a generous timeout.
         async with httpx.AsyncClient(timeout=35) as client:
             response = await client.post(
-                settings.pesu_auth_url,
+                get_pesu_auth_endpoint(),
                 json={"username": username, "password": password, "profile": True},
             )
 
         # 401 = wrong credentials — return None so router sends 401 to browser.
         if response.status_code == 401:
             return None
+
+        if response.status_code == 429:
+            logger.warning("PESUAuth rate limit hit (429)")
+            raise PesuAuthRateLimited("PESUAuth rate limited (429)")
 
         if response.status_code != 200:
             logger.error(
@@ -158,12 +178,11 @@ async def verify_pesu_credentials(username: str, password: str) -> dict | None:
         try:
             data = response.json()
         except ValueError as exc:
-            logger.error(
-                "PESUAuth response JSON parsing failed: %s: %s",
-                type(exc).__name__,
-                exc,
-            )
+            logger.error("PESUAuth response JSON parsing failed: %s", type(exc).__name__)
             raise
+        if not isinstance(data, dict):
+            logger.error("PESUAuth returned a malformed response body")
+            raise ValueError("Malformed PESUAuth response")
         if not data.get("status"):
             return None
 
@@ -171,7 +190,8 @@ async def verify_pesu_credentials(username: str, password: str) -> dict | None:
 
         # campus field is "RR"/"EC" string; fall back to campus_code int if missing.
         campus = normalize_campus(
-            raw.get("campus") or _CAMPUS_CODE_MAP.get(raw.get("campus_code"))
+            raw.get("campus")
+            or _CAMPUS_CODE_MAP.get(raw.get("campusCode") or raw.get("campus_code"))
         )
 
         return {
